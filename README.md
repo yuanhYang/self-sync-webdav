@@ -2,36 +2,25 @@
 
 > **仅限非商业使用，禁止闭源分发和闭源托管。** 分发软件或向他人提供网络服务时，须向接收者或用户免费提供实际版本的完整源码，修改版沿用相同许可。详见[非商业源码共享许可协议](LICENSE)。
 
-面向个人与小团队（200 GB 级存储）的自建 Zotero WebDAV 附件同步与管理服务。采用「Zotero 官方免费元数据同步（Data Sync）+ 自建 WebDAV 附件同步（File Sync）+ 独立管理后台」架构。适用边界：Zotero 原生 WebDAV 仅适用于**个人文献库（My Library）**，不支持群组库（Group Libraries），网页端文献库（Web Library）也不会通过 WebDAV 读取附件。
+用 Docker Compose 在自己的服务器上搭建 Zotero WebDAV 服务，跨设备同步个人文献库（My Library）中的 PDF 等附件。题名、作者、标签等文献元数据仍由 Zotero 官方同步。
 
-**功能范围**　内置 WebDAV 附件同步、账号与配额管理、邮件注册与密码找回、同步日志、维护模式和在线备份。请在 Zotero 客户端中阅读附件。
+Zotero 群组库不支持 WebDAV 附件同步，网页文献库也无法读取这些附件。请在 Zotero 客户端中打开附件。
 
-| 待验收场景 | 需要补齐的记录 |
-| --- | --- |
-| 真机跨设备同步 | 桌面、iOS、Android 客户端版本，以及至少 50 MB 附件跨端下载后的 SHA-256 |
-| 50 MB 配额子账号 | 网页开户、签发 DAV 密码、真机同步、超额返回 507、后台用量与日志对应 |
-| 生产备份恢复 | 盘外加密备份在空卷恢复后，账号可登录、附件可下载且哈希一致 |
-
-## 文档导航
+## 使用指南
 
 | 要做的事 | 从这里开始 |
 | --- | --- |
-| 在云服务器上部署 | [快速部署与配置](#快速部署与配置) · [环境变量模板](.env.example) |
-| 开发或修改前端页面 | [前端页面与交互设计](docs/FRONTEND.md) · [REST API 契约](docs/API.md) |
-| 理解 Caddy、认证、配额与原子写入 | [后端系统架构与 Mermaid 请求图](docs/ARCHITECTURE.md) |
-| 接手开发或核对里程碑 | [当前交接](HANDOFF.md) · [路线图](#开发进度与路线图) · [开发计划书](Zotero%20自建同步网站（200G）开发计划书.md) |
+| 部署服务 | [快速部署与配置](#快速部署与配置) · [环境变量模板](.env.example) |
+| 接入 Zotero | [创建账号和签发专用密码](#五初始化账号并接入-zotero) · [桌面和移动端设置](#首次登录与-zotero-客户端接入) |
+| 管理服务 | [自助注册](#自助注册) · [升级与回退](#六升级与回退) · [备份与恢复](#七备份) · [排障](#八排障) |
+| 参与开发 | [系统架构](docs/ARCHITECTURE.md) · [API 契约](docs/API.md) · [前端设计](docs/FRONTEND.md) |
 
-## 核心特性
+## 核心功能
 
-* **扩容申请与审批**：用户可从「我的接入」提交目标总配额并查看处理结果。管理员从总览待办或「账号管理 → 扩容申请」批准、调整额度或驳回。
-* **个人传输记录**：「我的接入」展示日志保留期内最近一次成功 ZIP 上传或下载的时间与大小。
-
-* **极简单二进制交付**：基于 Go 1.26 与 `golang.org/x/net/webdav`，搭配纯 Go SQLite 驱动（`modernc.org/sqlite`，无 CGO），零外部数据库依赖，以非 root `scratch` 镜像发布。  
-* **强目录隔离（`os.Root`）**：每个账号拥有独立的 `os.Root` 句柄与私有 `.staging/` 暂存区，从文件系统调用层面阻断路径穿越与跨账号符号链接。  
-* **SHA-256 校验与原子覆盖**。WebDAV `PUT` 在接收正文时流式计算 SHA-256，再回读暂存文件核对字节数和摘要，校验通过后才替换目标。客户端可选发来 `Content-Digest` 做端到端比对。提交前失败会保留旧附件，重启时清理暂存并对账。
-* **三段式并发配额控制**：同时约束「个人逻辑净增量配额」「全局 200 GB 物理预算（含在途预留）」与「磁盘最小可用余量」，定长与 chunked 上传超额均精确返回 HTTP `507`。  
-* **防爆破与并发鉴权合并**：网站登录密码与 WebDAV 专用密码严格分离；按 IP 令牌桶限流；同账号同凭据的并发冷启动校验自动合并（Singleflight）并缓存 2 分钟，密码轮换或账号停用立即生效。  
-* **全链路同步审计**：SQLite `sync_logs` 与 JSON 结构化日志共享 `request_id`，记录传输字节数、耗时及上传/下载双向中断状态（`aborted=1`），后台自动按 30 天 / 25 万条窗口分批清理。
+- **账号和配额**　每个账号有独立的附件目录和 WebDAV 专用密码。管理员可设置个人配额、审批扩容申请，并配置全局容量和磁盘可用空间下限。
+- **同步记录**　用户能查看最近一次成功上传或下载附件的时间和大小。管理员可按账号筛选失败请求，查看请求路径、状态码和请求 ID。
+- **附件校验**　服务端在上传时计算 SHA-256，回读暂存文件核对后再原子替换。提交前发生错误会保留旧附件。客户端可选用 `Content-Digest` 提供摘要。
+- **维护和备份**　支持定期核对附件用量、在线备份数据库与附件，以及用 SHA-256 清单校验备份和恢复目录。
 
 ## 快速部署与配置
 
@@ -263,6 +252,8 @@ docker run --rm --network none --no-healthcheck \
 
 ### 八、排障
 
+查看同步日志时，可用请求 ID 对照服务端日志。对外分享前，请遮盖账号、附件路径和客户端地址。
+
 | 现象 | 排查方向 |
 | :--- | :--- |
 | 证书申请失败 | 80 端口未开放，或域名未解析到本机。看 `docker compose logs caddy` |
@@ -281,12 +272,11 @@ docker run --rm --network none --no-healthcheck \
 
 ### 首次登录与 Zotero 客户端接入
 
-1. **管理员登录**：通过 HTTPS 向 `POST /api/v1/auth/login` 提交 `{"username":"admin","password":"..."}`，保存响应中的 `__Host-zotero-session` Cookie（有效期 8 小时）与 `data.user_id`。  
-2. **签发 WebDAV 密码**：携带该 Cookie 调用 `POST /api/v1/users/{id}/issue-dav-password`，将返回的 `data.dav_password` 妥善保存至密码管理器。  
-3. **配置 Zotero 客户端**：  
+1. 登录网页，在 **我的接入** 复制专属 WebDAV 地址和用户名，生成并保存 WebDAV 专用密码。
+2. 在 Zotero 的个人文献库文件同步设置中选择 WebDAV。
    * **桌面端**：设置 → 同步 → 文件同步选择 WebDAV，协议选 `https`，地址栏填写 `你的域名/dav/用户名`。Zotero 会自动追加 `/zotero/`。填入用户名与刚签发的 DAV 密码并点击「验证服务器」。
-   * **iOS / Android**：点击文献库列表上方的齿轮图标 →「Account」→ 在「File Syncing」下为「My Library」选择 WebDAV，填写同一 HTTPS 地址与凭据。移动端不提供网页端的 WebDAV 附件访问，且**强制要求 HTTPS**（明文 HTTP 被系统默认策略阻止）。参见 [Zotero 移动端 WebDAV 配置说明](https://forums.zotero.org/discussion/125242/how-to-setup-webdav-server-on-ios-or-in-webbrowser) 与 [移动端 HTTPS 要求](https://www.zotero.org/support/kb/webdav_and_https)。  
-4. **凭据轮换**：调用 `reset-dav-password` 后旧密码立即失效，各同步设备需更新为新密码。数据库只保存密码哈希与会话令牌摘要。
+   * **iOS / Android**：点击文献库列表上方的齿轮图标 →「Account」→ 在「File Syncing」下为「My Library」选择 WebDAV，填写同一 HTTPS 地址与凭据。参见 [Zotero 移动端 WebDAV 配置说明](https://forums.zotero.org/discussion/125242/how-to-setup-webdav-server-on-ios-or-in-webbrowser) 与 [移动端 HTTPS 要求](https://www.zotero.org/support/kb/webdav_and_https)。
+3. 在另一台设备上配置同一账号，用一份测试附件验证上传和下载。重置 WebDAV 专用密码后，所有设备都需要更新密码。
 
 **旧版 JSON 账号平滑升级**：首次启动 SQLite 版本前将 `DAV_ACCOUNTS_FILE` 指向旧文件（如 `/data/dav-accounts.json`）且保证管理员名不冲突。导入会保留原有 DAV bcrypt 哈希、配额与附件目录；初始化完成后即可清空该变量，后续启动以 `accounts.sqlite` 为准，旧文件不会覆盖已轮换的凭据。备份应包含账号数据库与附件，正式数据迁入前仍需完成恢复演练。
 
@@ -328,7 +318,7 @@ unset SMOKE_DAV_PASSWORD
 
 ### 自动化测试覆盖重点
 
-* **Zotero 协议回归（`zotero_protocol_test.go`）**：模拟 Zotero 客户端 `webdav.js` 的服务器验证、`.zip`/`.prop` 往返、已有元数据时先删 `.prop` 再覆盖 `.zip` 的中间态、50 MB 附件哈希核对及孤儿清理 `Depth: 1` 前缀校验。这些是模拟请求的测试，真机验收仍见路线图。
+* **Zotero 协议回归（`zotero_protocol_test.go`）**：模拟 Zotero 客户端 `webdav.js` 的服务器验证、`.zip`/`.prop` 往返、已有元数据时先删 `.prop` 再覆盖 `.zip` 的中间态、50 MB 附件哈希核对及孤儿清理 `Depth: 1` 前缀校验。这些测试使用模拟请求。正式迁移前，建议用两台设备同步一份测试附件，核对下载文件与原文件的 SHA-256。
 * **并发配额与中断保护（`dav_upload_test.go`、`store_test.go`）**：覆盖定长与 chunked 上传的并发全局预留争用、单文件大小上限（413）、真实 TCP 超时（408）及断线覆盖保留旧附件。  
 * **进程崩溃恢复（`crash_recovery_test.go`）**：通过子进程在「暂存写一半」和「原子替换后、SQLite 记账前」两个临界点强制退出，验证同卷重启后的文件完整性、暂存清理与配额自愈。  
 * **安全与审计（`dav_isolation_test.go`、`rate_limit_test.go`、`audit_*_test.go`）**：覆盖跨账号符号链接拦截、IP 限流、冷缓存并发鉴权合并、审计中断标记与过期日志自动清理。
@@ -337,52 +327,6 @@ unset SMOKE_DAV_PASSWORD
 
 * **Pull Request**：自动运行 `make test`、`go vet ./...`、`make test-race`，构建 `linux/amd64` 生产镜像，并拉起 `app + caddy` Compose 栈执行健康检查与 `make smoke`。
 * **Push 到 `main`**：执行上述全部验证，通过后将同一份已验证镜像以完整 Commit SHA 推送至 GHCR，并在工作流摘要中输出可直接用于生产的 `ghcr.io/yuanhyang/self-sync-webdav@sha256:...` 镜像摘要。发布权限仅授予 `main` 的工作流任务。
-
-## 开发进度与路线图
-
-详细工程规范与验收标准见 [Zotero 自建同步网站（200G）开发计划书](./Zotero%20%E8%87%AA%E5%BB%BA%E5%90%8C%E6%AD%A5%E7%BD%91%E7%AB%99%EF%BC%88200G%EF%BC%89%E5%BC%80%E5%8F%91%E8%AE%A1%E5%88%92%E4%B9%A6.md)。勾选表示该条目已完成，实现与集成验收分别记录。
-
-### Phase 1 · WebDAV 核心、镜像交付与恢复演练
-
-- [x] Go 服务骨架、SQLite WAL 迁移、数据卷独占锁、健康/就绪探针与优雅停机  
-- [x] `os.Root` 账号目录隔离、跨根符号链接拦截、流式暂存与原子替换  
-- [x] 用户净增量配额、全局 200 GB 物理预留、磁盘安全余量与定长/分块 507/413/408 处理  
-- [x] Zotero 协议全方法支持（`OPTIONS`/`PROPFIND`/`MKCOL`/`HEAD`/`GET`/`PUT`/`DELETE`）与协议回归测试  
-- [x] 网站与 DAV 凭据分离、一次性密码签发/重置、IP 限流、并发 bcrypt 合并与缓存  
-- [x] `sync_logs` 同步审计、双向中断标记、后台分批保留清理与进程崩溃恢复测试  
-- [x] 非 root 多阶段 Dockerfile、Caddy Compose 编排与 GitHub Actions 自动验证并发布 GHCR 摘要  
-- [x] 验证 CI 构建的应用镜像可以按 GHCR 摘要部署
-- [x] 验证宿主机 Caddy 反向代理和 HTTPS 就绪检查
-- [ ] 在全新空主机独立复现仓库模板部署
-- [ ] Zotero 桌面端、iOS、Android 真机接入同一 HTTPS 地址并完成 50 MB 附件跨设备 SHA-256 验收  
-- [ ] 按生产方案完成包含数据库、附件和密钥的加密备份与空卷恢复验收
-
-### Phase 2 · Web 管理后台与 200 GB 仪表盘
-
-- [x] 管理员只读 API：`GET /api/v1/stats/overview`、`GET /api/v1/users`、`GET /api/v1/logs`（含 `before_id` 游标翻页）
-- [x] 数据库读写分池：写池单连接，读池 `mode=ro` 多连接，使鉴权与后台查询不再排在写事务之后；会话查询升级为 `SessionPrincipal`，中间件拆为 `requireAuth` 与 `requireAdmin`  
-- [x] 存储层支持运行时账号管理：动态建号、`writeMu` 内调额、逐账号对账（`ReconcileAll`）；DAV 端点按需创建，停用账号即时失效  
-- [x] 账号变更 API 与定时对账：`POST /api/v1/users`、`PATCH /api/v1/users/{id}`、`POST /api/v1/auth/logout`，以及每日磁盘对账调度器（`RECONCILE_INTERVAL`，设 `0` 可关闭）
-- [x] 普通用户自助接口：`GET /api/v1/me`、`POST /api/v1/me/dav-password`。位于独立的 `self` 包，通过会话识别当前用户。凭据生成抽到 `credential` 包，管理端与自助端共用同一套生成规则与 bcrypt 成本
-- [x] 包结构分层：`httpx`（响应信封契约）、`auth`（会话与身份中间件）、`admin`（账号、报表、审计、运维）。普通用户自助操作由 `self` 包提供
-- [x] 账号空间回收与网页密码重置：`DELETE /api/v1/users/{id}/attachments`（仅停用账号，需 `confirm` 回显账号名）、`POST /api/v1/users/{id}/reset-web-password`（同时清除会话）
-- [x] 写入锁细化：账号级 `RWMutex` + 目标级锁。不同附件可并发上传，同名写入仍串行；对账与清理取写锁独占。测速：另一附件上传由 278 ms 降至 7.8 ms
-- [x] 维护模式与热备份：写入闸门（`active → draining → maintenance`）、`POST /api/v1/backup` 经 `VACUUM INTO` 交出数据库与附件的一致快照。维护窗口内可读取，测试覆盖快照数据库的重新打开与查询。原有交接记录载明测试卷恢复后附件哈希一致，生产加密备份恢复仍待验收。
-- [x] 响应式页面与交互设计，覆盖桌面、分屏与手机布局
-- [x] 实现登录、注册、密码找回、我的接入、存储总览、账号管理、同步日志和运维备份页面
-- [x] 通过 `go:embed` 将前端构建产物内嵌入单二进制镜像
-- [ ] 用 50 MB 测试子账号完成端到端验收
-- [x] 自助注册与密码找回：SMTP 邮箱验证码、邀请码（必填/选填可切换）、6 位码 10 分钟有效与 5 次尝试上限、按邮箱限流
-
-### 运维大屏与原 Phase 3 范围
-
-外部监控系统可按成功请求的完成时间统计传输量，结合就绪探针、HTTPS 和数据盘状态判断服务是否可用。建议分别展示原始状态码、重试结果与告警。一次认证质询、一次元数据探测未命中或一段零流量都不足以判定同步失败。
-
-| 原计划项 | 当前状态 |
-| --- | --- |
-| 网页 PDF 预览、阅读接口、PDF.js | 已取消，节省公网带宽 |
-| 服务端保存 Zotero API Key、增量同步题名和作者、建立附件映射 | 尚未实现。个人库元数据继续由 Zotero 官方同步 |
-| 只读孤儿附件报告 | 尚未实现。已有的 `PROPFIND` 回归测试覆盖客户端列举附件的协议行为 |
 
 ## 参考资料
 
