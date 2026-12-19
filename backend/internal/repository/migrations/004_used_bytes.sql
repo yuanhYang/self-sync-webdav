@@ -1,0 +1,1 @@
+ALTER TABLE users ADD COLUMN used_bytes INTEGER NOT NULL DEFAULT 0 CHECK(used_bytes >= 0);

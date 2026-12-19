@@ -1,0 +1,51 @@
+services:
+  app:
+    image: "${APP_IMAGE:?set APP_IMAGE to the published image reference}"
+    restart: unless-stopped
+    stop_grace_period: 20s
+    environment:
+      DATA_DIR: /data
+      TRUST_CADDY_PROXY: "${TRUST_CADDY_PROXY:-true}"
+      ADMIN_INIT_USERNAME: "${ADMIN_INIT_USERNAME:-admin}"
+      ADMIN_INIT_PASSWORD: "${ADMIN_INIT_PASSWORD:-}"
+      DAV_ACCOUNTS_FILE: "${DAV_ACCOUNTS_FILE:-}"
+      TOTAL_QUOTA_BYTES: "${TOTAL_QUOTA_BYTES:-200000000000}"
+      MAX_UPLOAD_BYTES: "${MAX_UPLOAD_BYTES:-500000000}"
+      REQUEST_READ_TIMEOUT: "${REQUEST_READ_TIMEOUT:-10m}"
+      MIN_FREE_BYTES: "${MIN_FREE_BYTES:-5000000000}"
+      RECONCILE_INTERVAL: "${RECONCILE_INTERVAL:-24h}"
+      MAINTENANCE_DRAIN_TIMEOUT: "${MAINTENANCE_DRAIN_TIMEOUT:-30s}"
+      SMTP_HOST: "${SMTP_HOST:-}"
+      SMTP_PORT: "${SMTP_PORT:-587}"
+      SMTP_TLS_MODE: "${SMTP_TLS_MODE:-starttls}"
+      SMTP_FROM: "${SMTP_FROM:-}"
+      SMTP_USERNAME: "${SMTP_USERNAME:-}"
+      SMTP_PASSWORD: "${SMTP_PASSWORD:-}"
+      REGISTRATION_QUOTA_BYTES: "${REGISTRATION_QUOTA_BYTES:-}"
+    volumes:
+      - type: bind
+        source: "${APP_DATA_DIR:?set APP_DATA_DIR to the mounted data disk directory}"
+        target: /data
+        bind:
+          create_host_path: false
+
+  caddy:
+    image: "${CADDY_IMAGE:?set CADDY_IMAGE to the Caddy image reference}"
+    restart: unless-stopped
+    depends_on:
+      app:
+        condition: service_started
+    environment:
+      SITE_ADDRESS: "${SITE_ADDRESS:?set SITE_ADDRESS to the public domain}"
+      REQUEST_READ_TIMEOUT: "${REQUEST_READ_TIMEOUT:-10m}"
+    ports:
+      - "${HTTP_BIND:-80}:80"
+      - "${HTTPS_BIND:-443}:443"
+    volumes:
+      - ./Caddyfile:/etc/caddy/Caddyfile:ro
+      - caddy_data:/data
+      - caddy_config:/config
+
+volumes:
+  caddy_data:
+  caddy_config:

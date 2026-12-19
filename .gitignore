@@ -1,0 +1,31 @@
+# Local secrets. Never commit real values.
+.env
+.env.*
+!.env.example
+
+# Runtime data, backups and build output.
+/data/
+/backups/
+/bin/
+/frontend/node_modules/
+/frontend/dist/
+/backend/internal/web/dist/*
+!/backend/internal/web/dist/index.html
+
+# Local-only helper, not part of the delivered tree.
+scripts/speed.sh
+
+# Local scratch space: ad-hoc code dumps, profiling output, editor debris.
+codebase.txt
+codebase.md
+*.prof
+*.test
+*.out
+*.log
+*~
+*.swp
+.DS_Store
+
+# Extracted archives: unpacked reference material, not project source.
+extracted-*/
+*.zip

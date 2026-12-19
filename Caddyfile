@@ -1,0 +1,14 @@
+{
+	servers {
+		timeouts {
+			# Give the backend one extra minute to report a request timeout.
+			read_body {$REQUEST_READ_TIMEOUT:10m}1m
+		}
+	}
+}
+
+{$SITE_ADDRESS} {
+	reverse_proxy app:8080 {
+		header_up X-Real-IP {http.request.remote.host}
+	}
+}
